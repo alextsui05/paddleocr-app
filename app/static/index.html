@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR Review</title>
+<style>
+  body { font-family: system-ui, "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif; margin: 0; display: grid; grid-template-columns: 1fr 360px; height: 100vh; }
+  #left { overflow: auto; padding: 1rem; }
+  #right { border-left: 1px solid #ddd; display: flex; flex-direction: column; min-height: 0; }
+  #toolbar { padding: .75rem; border-bottom: 1px solid #ddd; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  #lines { overflow: auto; flex: 1; padding: .5rem; }
+  #stage { position: relative; display: inline-block; max-width: 100%; }
+  #stage img { display: block; max-width: 100%; height: auto; }
+  #stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .box { fill: rgba(30,120,255,.08); stroke: #1e78ff; stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: pointer; }
+  .box.sel { fill: rgba(255,170,0,.3); stroke: #e08a00; stroke-width: 2.5; }
+  .row { display: flex; gap: .4rem; align-items: center; padding: .25rem; border-radius: 4px; }
+  .row.sel { background: #fff3d6; }
+  .row input[type=text] { flex: 1; font: inherit; padding: .25rem; min-width: 0; }
+  .row small { color: #888; width: 2.6rem; text-align: right; }
+  .low small { color: #c33; }
+  #status { color: #666; font-size: .9rem; }
+</style>
+</head>
+<body>
+<div id="left"><div id="stage" hidden><img id="img" alt="uploaded"><svg id="overlay"></svg></div><p id="hint">Upload an image to begin.</p></div>
+<div id="right">
+  <div id="toolbar">
+    <input type="file" id="file" accept="image/*">
+    <button id="all">Select all</button>
+    <button id="none">Clear</button>
+    <button id="copy">Copy selected</button>
+    <span id="status"></span>
+  </div>
+  <div id="lines"></div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
