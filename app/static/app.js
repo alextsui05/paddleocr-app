@@ -198,3 +198,34 @@ document.addEventListener("selectionchange", () => {
   for (const [id, els] of lineEls) if (els.some((el) => sel.containsNode(el, true))) selected.add(id);
   render();
 });
+
+// ---- copy: build the clipboard text ourselves ----
+// The text layer is one absolutely-positioned <div> per word/character. Left alone, browsers
+// serialize that as separate blocks: rich-text targets (Docs, Word, Slack, Gmail) get one line per
+// character, and some browsers insert whitespace between pieces in text/plain too. So: join pieces
+// of one line with nothing, join lines with "\n", and publish plain text only (no HTML flavor).
+function selectedLayerText(range) {
+  const rows = [];
+  for (const l of lines) {
+    let row = "";
+    for (const el of lineEls.get(l.id) || []) {
+      const tn = el.firstChild;
+      if (!tn) continue;
+      const n = tn.length;
+      const lo = range.startContainer === tn ? range.startOffset : range.comparePoint(tn, 0) < 0 ? n : 0;
+      const hi = range.endContainer === tn ? range.endOffset : range.comparePoint(tn, n) > 0 ? 0 : n;
+      if (hi > lo) row += tn.data.slice(lo, hi);
+    }
+    if (row) rows.push(row);
+  }
+  return rows.join("\n");
+}
+
+document.addEventListener("copy", (e) => {
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const layer = $("textlayer");
+  if (!layer.contains(sel.anchorNode) && !layer.contains(sel.focusNode)) return; // not ours
+  e.clipboardData.setData("text/plain", selectedLayerText(sel.getRangeAt(0)));
+  e.preventDefault();
+});
