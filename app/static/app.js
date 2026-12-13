@@ -2,7 +2,6 @@ const $ = (id) => document.getElementById(id);
 let lines = [];
 let natural = { w: 0, h: 0 };
 const selected = new Set();
-const spans = new Map(); // line id -> text-layer element
 
 $("file").addEventListener("change", async (e) => {
   const f = e.target.files[0];
@@ -49,7 +48,7 @@ function show(data) {
     const t = document.createElement("input");
     t.type = "text";
     t.value = l.text;
-    t.addEventListener("input", () => { l.text = t.value; fitSpan(l); });
+    t.addEventListener("input", () => { l.text = t.value; renderLine(l, "line"); }); // edited: word boxes no longer match
     const s = document.createElement("small");
     s.textContent = l.score.toFixed(2);
     row.append(cb, t, s);
@@ -80,46 +79,99 @@ $("copy").onclick = async () => {
 };
 
 // ---- invisible text layer: native click-drag selection directly on the image ----
+// Each line is drawn as one span per word box (per character for CJK) when the OCR provided
+// them, so mixed Latin/CJK text stays aligned; otherwise as one stretched span per line.
+const lineEls = new Map(); // line id -> [span elements]
+const lineNL = new Map();  // line id -> trailing "\n" text node (line break in native copy)
+
 function buildTextLayer() {
   const layer = $("textlayer");
   layer.innerHTML = "";
-  spans.clear();
+  lineEls.clear();
+  lineNL.clear();
   layer.style.width = natural.w + "px";
   layer.style.height = natural.h + "px";
   for (const l of lines) {
-    const el = document.createElement("div");
-    el.className = "t";
-    el.dataset.id = l.id;
-    layer.appendChild(el);
-    layer.appendChild(document.createTextNode("\n")); // line break in native copy
-    spans.set(l.id, el);
-    fitSpan(l);
+    const nl = document.createTextNode("\n");
+    layer.appendChild(nl);
+    lineNL.set(l.id, nl);
+    renderLine(l);
   }
   scaleLayer();
 }
 
-// Position/size/rotate the span to match the polygon (points: TL, TR, BR, BL).
-function fitSpan(l) {
-  const el = spans.get(l.id);
-  if (!el) return;
-  const [tl, tr, , bl] = l.polygon;
+// mode: "line" = one stretched span per line; "words" = stretch each piece to its own box;
+// "anchored" = each piece keeps its natural width (scaled by the line's stretch factor) and is
+// centred on its word box. OCR word-box *centres* are accurate; their *widths* are not.
+let layoutMode = "anchored";
+
+function renderLine(l, mode = layoutMode) {
+  for (const el of lineEls.get(l.id) || []) el.remove();
+  if (!l.words) mode = "line";
+  const mk = () => {
+    const el = document.createElement("div");
+    el.className = "t";
+    el.dataset.id = l.id;
+    lineNL.get(l.id).before(el);
+    return el;
+  };
+  const els = [];
+  if (mode === "line") {
+    const el = mk();
+    fitSpan(el, l.text, l.polygon);
+    els.push(el);
+  } else if (mode === "words") {
+    for (const w of l.words) {
+      const el = mk();
+      fitSpan(el, w.text, w.polygon);
+      els.push(el);
+    }
+  } else {
+    // Line-level geometry and stretch factor (measured with a throwaway span).
+    const [tl, tr, , bl] = l.polygon;
+    const lw = Math.hypot(tr[0] - tl[0], tr[1] - tl[1]);
+    const lh = Math.hypot(bl[0] - tl[0], bl[1] - tl[1]);
+    const ux = (tr[0] - tl[0]) / lw, uy = (tr[1] - tl[1]) / lw;
+    const probe = mk();
+    const scale = lw / fitSpan(probe, l.text, l.polygon).natW;
+    probe.remove();
+    for (const w of l.words) {
+      const el = mk();
+      const cx = w.polygon.reduce((a, p) => a + p[0], 0) / 4 - tl[0];
+      const cy = w.polygon.reduce((a, p) => a + p[1], 0) / 4 - tl[1];
+      const t = cx * ux + cy * uy; // centre's distance along the line direction
+      const natW = fitSpan(el, w.text, l.polygon, { width: 0 }).natW; // sizes by line height
+      const left = t - (natW * scale) / 2;
+      el.style.left = tl[0] + ux * left + "px";
+      el.style.top = tl[1] + uy * left + "px";
+      el.style.transform = `rotate(${Math.atan2(uy, ux)}rad) scaleX(${scale})`;
+      els.push(el);
+    }
+  }
+  lineEls.set(l.id, els);
+}
+
+// Position/size/rotate a span to match a polygon (points: TL, TR, BR, BL). Returns the text's
+// natural (unstretched) width. With opts.width === 0 the caller positions the span itself.
+function fitSpan(el, text, polygon, opts = {}) {
+  const [tl, tr, , bl] = polygon;
   const w = Math.hypot(tr[0] - tl[0], tr[1] - tl[1]);
   const h = Math.hypot(bl[0] - tl[0], bl[1] - tl[1]);
   const angle = Math.atan2(tr[1] - tl[1], tr[0] - tl[0]);
-  el.textContent = l.text;
+  el.textContent = text;
   el.style.left = tl[0] + "px";
   el.style.top = tl[1] + "px";
   el.style.height = h + "px";
   el.style.lineHeight = h + "px";
   el.style.fontSize = h * 0.9 + "px";
   el.style.transform = `rotate(${angle}rad)`;
-  // Stretch the glyphs horizontally so the text exactly spans the box width.
   el.style.width = "auto";
   el.style.display = "inline-block";
   const natW = el.scrollWidth || 1;
   el.style.width = natW + "px";
   el.style.display = "block"; // block-level so native copy puts a newline between lines
-  el.style.transform = `rotate(${angle}rad) scaleX(${w / natW})`;
+  if (opts.width !== 0) el.style.transform = `rotate(${angle}rad) scaleX(${w / natW})`;
+  return { natW };
 }
 
 // Scale the natural-pixel layer to the image's displayed size.
@@ -143,6 +195,6 @@ document.addEventListener("selectionchange", () => {
   if (!$("textlayer").contains(sel.anchorNode)) return;
   fromText = true;
   selected.clear();
-  for (const [id, el] of spans) if (sel.containsNode(el, true)) selected.add(id);
+  for (const [id, els] of lineEls) if (els.some((el) => sel.containsNode(el, true))) selected.add(id);
   render();
 });

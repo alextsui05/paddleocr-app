@@ -13,6 +13,7 @@ def load() -> None:
         use_doc_unwarping=False,
         use_textline_orientation=False,
         enable_mkldnn=False,  # oneDNN + PIR is broken in paddle 3.4 CPU builds
+        return_word_box=True,  # per-character (CJK) / per-word (Latin) boxes for overlay alignment
     )
 
 
@@ -22,13 +23,22 @@ def run(img: Image.Image) -> list[dict]:
     arr = np.asarray(img.convert("RGB"))[:, :, ::-1]
     lines = []
     for res in _ocr.predict(arr):
-        for text, score, poly in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"]):
+        word_texts = res.get("text_word") or []
+        word_regions = res.get("text_word_region") or []
+        for i, (text, score, poly) in enumerate(zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])):
             if not text.strip():
                 continue
-            lines.append({
+            line = {
                 "id": len(lines),
                 "text": text,
                 "score": round(float(score), 4),
                 "polygon": np.asarray(poly).astype(int).tolist(),
-            })
+            }
+            # Only trust word boxes if they reassemble into exactly the line text.
+            if i < len(word_texts) and "".join(word_texts[i]) == text:
+                line["words"] = [
+                    {"text": w, "polygon": np.asarray(r).astype(int).tolist()}
+                    for w, r in zip(word_texts[i], word_regions[i])
+                ]
+            lines.append(line)
     return lines
