@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local PaddleOCR + FastAPI for CJK image OCR review"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "paddlepaddle==3.4.0",
+    "paddlepaddle-gpu==3.3.1",  # cu118 build; install from the Paddle cu118 index (see README)
     "paddleocr==3.8.0",
     "fastapi",
     "uvicorn[standard]",
