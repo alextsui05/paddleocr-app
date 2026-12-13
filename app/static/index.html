@@ -13,7 +13,12 @@
   #stage { position: relative; display: inline-block; max-width: 100%; }
   #stage img { display: block; max-width: 100%; height: auto; }
   #stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .box { fill: rgba(30,120,255,.08); stroke: #1e78ff; stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: pointer; }
+  #stage svg { pointer-events: none; }
+  #stage.hide-boxes svg { display: none; }
+  .box { fill: rgba(30,120,255,.08); stroke: #1e78ff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  #textlayer { position: absolute; left: 0; top: 0; transform-origin: 0 0; white-space: pre; font-size: 0; line-height: 0; color: transparent; }
+  #textlayer .t { position: absolute; transform-origin: 0 0; white-space: pre; color: transparent; cursor: text; margin: 0; }
+  #textlayer .t::selection { background: rgba(0,100,255,.35); color: transparent; }
   .box.sel { fill: rgba(255,170,0,.3); stroke: #e08a00; stroke-width: 2.5; }
   .row { display: flex; gap: .4rem; align-items: center; padding: .25rem; border-radius: 4px; }
   .row.sel { background: #fff3d6; }
@@ -24,10 +29,11 @@
 </style>
 </head>
 <body>
-<div id="left"><div id="stage" hidden><img id="img" alt="uploaded"><svg id="overlay"></svg></div><p id="hint">Upload an image to begin.</p></div>
+<div id="left"><div id="stage" hidden><img id="img" alt="uploaded"><svg id="overlay"></svg><div id="textlayer"></div></div><p id="hint">Upload an image to begin.</p></div>
 <div id="right">
   <div id="toolbar">
     <input type="file" id="file" accept="image/*">
+    <label><input type="checkbox" id="boxes" checked> Boxes</label>
     <button id="all">Select all</button>
     <button id="none">Clear</button>
     <button id="copy">Copy selected</button>
