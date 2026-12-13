@@ -79,9 +79,7 @@ $("copy").onclick = async () => {
 };
 
 // ---- invisible text layer: native click-drag selection directly on the image ----
-// Each line is drawn as one span per word box (per character for CJK) when the OCR provided
-// them, so mixed Latin/CJK text stays aligned; otherwise as one stretched span per line.
-const lineEls = new Map(); // line id -> [span elements]
+const lineEls = new Map(); // line id -> [the line's <div>] (array kept for the selection code)
 const lineNL = new Map();  // line id -> trailing "\n" text node (line break in native copy)
 
 function buildTextLayer() {
@@ -100,78 +98,59 @@ function buildTextLayer() {
   scaleLayer();
 }
 
-// mode: "line" = one stretched span per line; "words" = stretch each piece to its own box;
-// "anchored" = each piece keeps its natural width (scaled by the line's stretch factor) and is
-// centred on its word box. OCR word-box *centres* are accurate; their *widths* are not.
-let layoutMode = "anchored";
+// One <div> per OCR line: positioned on the line's polygon, rotated, and stretched once.
+// With word boxes, its text is split into inline <span>s (one per CJK character / Latin word) so
+// each piece can be nudged onto its word box with a plain margin-left. OCR word-box *centres* are
+// accurate but their *widths* are not, so each span keeps its natural width (scaled by the line's
+// stretch factor) and is centred on its box. No per-piece transforms or absolute positioning:
+// the line stays one flow of text, so selection and copy treat it as one piece of text.
+const measureCtx = document.createElement("canvas").getContext("2d");
 
-function renderLine(l, mode = layoutMode) {
-  for (const el of lineEls.get(l.id) || []) el.remove();
-  if (!l.words) mode = "line";
-  const mk = () => {
-    const el = document.createElement("div");
-    el.className = "t";
-    el.dataset.id = l.id;
-    lineNL.get(l.id).before(el);
-    return el;
-  };
-  const els = [];
-  if (mode === "line") {
-    const el = mk();
-    fitSpan(el, l.text, l.polygon);
-    els.push(el);
-  } else if (mode === "words") {
-    for (const w of l.words) {
-      const el = mk();
-      fitSpan(el, w.text, w.polygon);
-      els.push(el);
-    }
-  } else {
-    // Line-level geometry and stretch factor (measured with a throwaway span).
-    const [tl, tr, , bl] = l.polygon;
-    const lw = Math.hypot(tr[0] - tl[0], tr[1] - tl[1]);
-    const lh = Math.hypot(bl[0] - tl[0], bl[1] - tl[1]);
-    const ux = (tr[0] - tl[0]) / lw, uy = (tr[1] - tl[1]) / lw;
-    const probe = mk();
-    const scale = lw / fitSpan(probe, l.text, l.polygon).natW;
-    probe.remove();
-    for (const w of l.words) {
-      const el = mk();
-      const cx = w.polygon.reduce((a, p) => a + p[0], 0) / 4 - tl[0];
-      const cy = w.polygon.reduce((a, p) => a + p[1], 0) / 4 - tl[1];
-      const t = cx * ux + cy * uy; // centre's distance along the line direction
-      const natW = fitSpan(el, w.text, l.polygon, { width: 0 }).natW; // sizes by line height
-      const left = t - (natW * scale) / 2;
-      el.style.left = tl[0] + ux * left + "px";
-      el.style.top = tl[1] + uy * left + "px";
-      el.style.transform = `rotate(${Math.atan2(uy, ux)}rad) scaleX(${scale})`;
-      els.push(el);
-    }
-  }
-  lineEls.set(l.id, els);
-}
+function renderLine(l, mode = "anchored") {
+  for (const old of lineEls.get(l.id) || []) old.remove();
+  const el = document.createElement("div");
+  el.className = "t";
+  el.dataset.id = l.id;
+  lineNL.get(l.id).before(el);
+  lineEls.set(l.id, [el]);
 
-// Position/size/rotate a span to match a polygon (points: TL, TR, BR, BL). Returns the text's
-// natural (unstretched) width. With opts.width === 0 the caller positions the span itself.
-function fitSpan(el, text, polygon, opts = {}) {
-  const [tl, tr, , bl] = polygon;
-  const w = Math.hypot(tr[0] - tl[0], tr[1] - tl[1]);
-  const h = Math.hypot(bl[0] - tl[0], bl[1] - tl[1]);
-  const angle = Math.atan2(tr[1] - tl[1], tr[0] - tl[0]);
-  el.textContent = text;
+  const [tl, tr, , bl] = l.polygon;
+  const lw = Math.hypot(tr[0] - tl[0], tr[1] - tl[1]);
+  const lh = Math.hypot(bl[0] - tl[0], bl[1] - tl[1]);
+  const ux = (tr[0] - tl[0]) / lw, uy = (tr[1] - tl[1]) / lw;
   el.style.left = tl[0] + "px";
   el.style.top = tl[1] + "px";
-  el.style.height = h + "px";
-  el.style.lineHeight = h + "px";
-  el.style.fontSize = h * 0.9 + "px";
-  el.style.transform = `rotate(${angle}rad)`;
-  el.style.width = "auto";
-  el.style.display = "inline-block";
-  const natW = el.scrollWidth || 1;
-  el.style.width = natW + "px";
-  el.style.display = "block"; // block-level so native copy puts a newline between lines
-  if (opts.width !== 0) el.style.transform = `rotate(${angle}rad) scaleX(${w / natW})`;
-  return { natW };
+  el.style.height = lh + "px";
+  el.style.lineHeight = lh + "px";
+  el.style.fontSize = lh * 0.9 + "px";
+
+  // Natural (unstretched) text widths, measured with the same font the element uses.
+  measureCtx.font = `${lh * 0.9}px ${getComputedStyle(el).fontFamily}`;
+  const textW = (t) => measureCtx.measureText(t).width;
+  const lineNat = textW(l.text) || 1;
+  const scale = lw / lineNat; // the line's overall horizontal stretch
+
+  let width = lineNat;
+  if (mode === "line" || !l.words) {
+    el.textContent = l.text;
+  } else {
+    let cursor = 0; // where the previous piece ends, in the div's unscaled coordinates
+    for (const w of l.words) {
+      const span = document.createElement("span");
+      span.textContent = w.text;
+      // Centre of the word box, as a distance along the line direction, in unscaled units.
+      const cx = w.polygon.reduce((a, p) => a + p[0], 0) / 4 - tl[0];
+      const cy = w.polygon.reduce((a, p) => a + p[1], 0) / 4 - tl[1];
+      const wNat = textW(w.text);
+      const start = (cx * ux + cy * uy) / scale - wNat / 2;
+      span.style.marginLeft = start - cursor + "px"; // may be negative if boxes overlap
+      cursor = start + wNat;
+      el.append(span);
+    }
+    width = Math.max(width, cursor);
+  }
+  el.style.width = width + "px";
+  el.style.transform = `rotate(${Math.atan2(uy, ux)}rad) scaleX(${scale})`;
 }
 
 // Scale the natural-pixel layer to the image's displayed size.
@@ -199,33 +178,11 @@ document.addEventListener("selectionchange", () => {
   render();
 });
 
-// ---- copy: build the clipboard text ourselves ----
-// The text layer is one absolutely-positioned <div> per word/character. Left alone, browsers
-// serialize that as separate blocks: rich-text targets (Docs, Word, Slack, Gmail) get one line per
-// character, and some browsers insert whitespace between pieces in text/plain too. So: join pieces
-// of one line with nothing, join lines with "\n", and publish plain text only (no HTML flavor).
-function selectedLayerText(range) {
-  const rows = [];
-  for (const l of lines) {
-    let row = "";
-    for (const el of lineEls.get(l.id) || []) {
-      const tn = el.firstChild;
-      if (!tn) continue;
-      const n = tn.length;
-      const lo = range.startContainer === tn ? range.startOffset : range.comparePoint(tn, 0) < 0 ? n : 0;
-      const hi = range.endContainer === tn ? range.endOffset : range.comparePoint(tn, n) > 0 ? 0 : n;
-      if (hi > lo) row += tn.data.slice(lo, hi);
-    }
-    if (row) rows.push(row);
-  }
-  return rows.join("\n");
-}
-
+// Publish plain text only. The browser's HTML flavor of a copy would carry the layer's inline
+// styles (including its transparent colour) and layout nodes into rich-text targets.
 document.addEventListener("copy", (e) => {
   const sel = getSelection();
-  if (!sel.rangeCount || sel.isCollapsed) return;
-  const layer = $("textlayer");
-  if (!layer.contains(sel.anchorNode) && !layer.contains(sel.focusNode)) return; // not ours
-  e.clipboardData.setData("text/plain", selectedLayerText(sel.getRangeAt(0)));
+  if (sel.isCollapsed || !$("textlayer").contains(sel.anchorNode)) return;
+  e.clipboardData.setData("text/plain", sel.toString());
   e.preventDefault();
 });
