@@ -1,9 +1,16 @@
 """PaddleOCR wrapper: load once, return plain JSON-friendly dicts."""
+import threading
+
 import numpy as np
 from paddleocr import PaddleOCR
-from PIL import Image
+from PIL import Image, ImageDraw
 
 _ocr: PaddleOCR | None = None
+# Paddle predictors are not guaranteed to be thread-safe, and FastAPI runs the
+# sync endpoint in a threadpool. Serialize inference so only one image runs at a
+# time. For more throughput, run more worker processes (each loads its own model;
+# check VRAM per worker) instead of sharing one model across threads.
+_lock = threading.Lock()
 
 
 def load() -> None:
@@ -17,12 +24,26 @@ def load() -> None:
     )
 
 
+def warm_up() -> None:
+    """Run one small inference so the first real request doesn't pay for GPU setup."""
+    img = Image.new("RGB", (320, 64), "white")
+    ImageDraw.Draw(img).text((10, 20), "warm up 123", fill="black")
+    run(img)
+
+
+def is_loaded() -> bool:
+    return _ocr is not None
+
+
 def run(img: Image.Image) -> list[dict]:
     assert _ocr is not None, "model not loaded"
     # PaddleOCR expects BGR ndarray
     arr = np.asarray(img.convert("RGB"))[:, :, ::-1]
+    with _lock:
+        # Materialize inside the lock in case predict() yields results lazily.
+        results = list(_ocr.predict(arr))
     lines = []
-    for res in _ocr.predict(arr):
+    for res in results:
         word_texts = res.get("text_word") or []
         word_regions = res.get("text_word_region") or []
         for i, (text, score, poly) in enumerate(zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])):
