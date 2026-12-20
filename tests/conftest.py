@@ -10,6 +10,11 @@ import pytest
 # app.main reads these at import time, so set them before it is imported.
 os.environ["OCR_UPLOAD_DIR"] = tempfile.mkdtemp(prefix="ocr-test-uploads-")
 os.environ["OCR_WARM_UP"] = "0"
+os.environ["OCR_API_KEYS"] = "test-key, second-key"
+# High enough that the other tests never hit it; test_security.py swaps in a small limiter.
+os.environ["OCR_RATE_LIMIT_PER_MINUTE"] = "1000"
+
+API_KEY = "test-key"
 
 
 def _box(x: int, y: int, w: int, h: int) -> np.ndarray:
@@ -50,5 +55,16 @@ def client():
 
     from app.main import app
 
-    with TestClient(app) as c:  # runs lifespan: creates the upload dir and loads the fake model
+    # Runs lifespan: creates the upload dir and loads the fake model.
+    with TestClient(app, headers={"Authorization": f"Bearer {API_KEY}"}) as c:
         yield c
+
+
+@pytest.fixture
+def anon(client):
+    """A client that sends no credentials (depends on `client` so the app is started)."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    return TestClient(app)

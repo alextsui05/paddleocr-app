@@ -2,18 +2,20 @@ import asyncio
 import contextlib
 import io
 import logging
+import math
 import os
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import ocr
+from .security import RateLimiter, client_id, match_key, parse_keys, presented_key
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,17 @@ MAX_PIXELS = _env_int("OCR_MAX_PIXELS", 50_000_000)
 # Delete stored uploads older than this many seconds; 0 keeps them forever.
 UPLOAD_TTL = _env_int("OCR_UPLOAD_TTL_SECONDS", 24 * 60 * 60)
 WARM_UP = os.environ.get("OCR_WARM_UP", "1") not in ("0", "false", "False")
+# Comma-separated API keys. Every route except /healthz and /static needs one, sent as
+# `Authorization: Bearer <key>` or as the password of HTTP Basic auth (the browser UI).
+API_KEYS = parse_keys(os.environ.get("OCR_API_KEYS"))
+# Local development only: serve without auth when no keys are set.
+AUTH_DISABLED = os.environ.get("OCR_AUTH_DISABLED", "0") in ("1", "true", "True")
+# OCR requests allowed per client per minute (bursts up to the same number); 0 turns it off.
+limiter = RateLimiter(_env_int("OCR_RATE_LIMIT_PER_MINUTE", 30))
+
+PUBLIC_PATHS = ("/healthz",)
+PUBLIC_PREFIXES = ("/static/",)
+RATE_LIMITED = {("POST", "/api/ocr")}
 
 # Pillow raises DecompressionBombError past 2x this value and only warns between
 # 1x and 2x, so run_ocr also checks the size explicitly.
@@ -68,6 +81,13 @@ async def _cleanup_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not API_KEYS and not AUTH_DISABLED:
+        raise RuntimeError(
+            "OCR_API_KEYS is not set. Set it to one or more comma-separated keys, "
+            "or set OCR_AUTH_DISABLED=1 for local development."
+        )
+    if not API_KEYS:
+        log.warning("Auth is disabled (OCR_AUTH_DISABLED=1); every route is public")
     UPLOADS.mkdir(parents=True, exist_ok=True)
     ocr.load()
     if WARM_UP:
@@ -81,6 +101,36 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def auth_and_rate_limit(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+        return await call_next(request)
+
+    key = None
+    if API_KEYS:
+        key = match_key(presented_key(request), API_KEYS)
+        if key is None:
+            return JSONResponse(
+                {"detail": "Missing or invalid API key"},
+                status_code=401,
+                # Makes browsers show a sign-in prompt for the review UI.
+                headers={"WWW-Authenticate": 'Basic realm="paddleocr-app", charset="UTF-8"'},
+            )
+    elif not AUTH_DISABLED:
+        return JSONResponse({"detail": "Server has no API keys configured"}, status_code=503)
+
+    if (request.method, path) in RATE_LIMITED:
+        retry_after = limiter.hit(client_id(key, request))
+        if retry_after:
+            return JSONResponse(
+                {"detail": "Too many requests, try again shortly"},
+                status_code=429,
+                headers={"Retry-After": str(math.ceil(retry_after))},
+            )
+    return await call_next(request)
 
 
 @app.get("/healthz")
