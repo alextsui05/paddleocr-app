@@ -38,6 +38,13 @@ All optional, set as environment variables:
 because Paddle predictors aren't thread-safe; for more throughput run more worker
 processes (each loads its own model, so check VRAM per worker).
 
+## Tests
+```bash
+uv pip install pytest httpx
+.venv/bin/pytest
+```
+The tests replace PaddleOCR with a fake (`tests/conftest.py`), so they need neither paddle nor a GPU. CI runs them on every push and pull request.
+
 ## Notes
 - `enable_mkldnn=False` is required on the CPU build: oneDNN + PIR fails on paddle 3.4 (`ConvertPirAttribute2RuntimeAttribute`). It is harmless on GPU.
 - On WSL2, Paddle logs a `libcuda.so ... not configured correctly` warning; `paddle.utils.run_check()` still passes and inference runs on the GPU. (Likely fixable with `LD_LIBRARY_PATH=/usr/lib/wsl/lib`, untested.)
