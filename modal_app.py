@@ -1,6 +1,6 @@
 """Deploy paddleocr-app on Modal. See "Deploy on Modal" in the README.
 
-    PADDLE_WHEEL_URL=... PADDLE_WHEEL_SHA256=... modal deploy modal_app.py
+    scripts/deploy_modal.sh          # or: PADDLE_WHEEL_URL=... PADDLE_WHEEL_SHA256=... modal deploy modal_app.py
 """
 import os
 from pathlib import Path
@@ -19,9 +19,6 @@ image = modal.Image.from_dockerfile(
     },
 ).entrypoint([])  # the CUDA base image's entrypoint only prints a banner
 
-# Stored images for the review UI. A Volume keeps them across container restarts.
-uploads = modal.Volume.from_name("paddleocr-uploads", create_if_missing=True)
-
 app = modal.App("paddleocr-app")
 
 
@@ -29,7 +26,8 @@ app = modal.App("paddleocr-app")
     image=image,
     gpu=GPU,
     secrets=[modal.Secret.from_name("paddleocr-app")],  # must hold OCR_API_KEYS
-    volumes={"/data/uploads": uploads},
+    # Uploads go to /data/uploads on the container's own disk, which Modal discards when the
+    # container stops, so stored images last only as long as the container.
     # One container: the in-memory rate limit stays exact, uploads live in one place,
     # and cost has a ceiling. Extra requests queue instead of starting more GPUs.
     max_containers=1,

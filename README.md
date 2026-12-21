@@ -76,22 +76,20 @@ outside China; the build checks it against its SHA-256. See the top of the `Dock
    ```
    A stable public URL lets Modal reuse the cached layer; a presigned URL changes on every
    deploy, which would download the wheel again each time.
-2. **Store the API keys** in a Modal Secret:
+2. **Deploy** with the script, which sets the wheel URL and hash, creates the `paddleocr-app`
+   Modal Secret with a new random `OCR_API_KEYS` value the first time (and prints the key), then
+   runs `modal deploy`:
    ```bash
-   pip install modal && modal setup
-   modal secret create paddleocr-app OCR_API_KEYS=$(openssl rand -hex 24)
+   pip install modal && modal setup   # once
+   scripts/deploy_modal.sh            # or: scripts/deploy_modal.sh serve
    ```
-3. **Deploy**:
-   ```bash
-   PADDLE_WHEEL_URL=https://<host>/wheels/paddlepaddle_gpu-3.3.1-cp312-cp312-linux_x86_64.whl \
-   PADDLE_WHEEL_SHA256=<hash> modal deploy modal_app.py
-   ```
-   Modal prints the app's URL. `modal serve modal_app.py` runs a temporary copy that reloads on changes.
+   Modal prints the app's URL. `serve` runs a temporary copy that reloads on changes. To use
+   another wheel, set `PADDLE_WHEEL_URL` and `PADDLE_WHEEL_SHA256` before running the script.
 
-`modal_app.py` runs one T4 container at a time (`max_containers=1`), stops it after 1 idle minute,
-and stores uploads in the `paddleocr-uploads` Volume. Modal's web requests time out after 150
-seconds (it then redirects to a result URL), and the first request after an idle period waits for
-the container to start and load the model.
+`modal_app.py` runs one T4 container at a time (`max_containers=1`) and stops it after 1 idle
+minute. Uploads live on the container's own disk, so stored images go away when it stops. Modal's
+web requests time out after 150 seconds (it then redirects to a result URL), and the first request
+after an idle period waits for the container to start and load the model.
 
 ## Tests
 ```bash
