@@ -1,6 +1,7 @@
 """PaddleOCR wrapper: load once, return plain JSON-friendly dicts."""
 import os
 import threading
+import time
 
 import numpy as np
 from paddleocr import PaddleOCR
@@ -40,13 +41,20 @@ def is_loaded() -> bool:
     return _ocr is not None
 
 
-def run(img: Image.Image) -> list[dict]:
+def run(img: Image.Image, timings: dict | None = None) -> list[dict]:
+    """OCR one image. If `timings` is given, it gets lock_wait_ms and ocr_ms."""
     assert _ocr is not None, "model not loaded"
     # PaddleOCR expects BGR ndarray
     arr = np.asarray(img.convert("RGB"))[:, :, ::-1]
+    waited = time.perf_counter()
     with _lock:
+        started = time.perf_counter()
         # Materialize inside the lock in case predict() yields results lazily.
         results = list(_ocr.predict(arr))
+        finished = time.perf_counter()
+    if timings is not None:
+        timings["lock_wait_ms"] = round((started - waited) * 1000)
+        timings["ocr_ms"] = round((finished - started) * 1000)
     lines = []
     for res in results:
         word_texts = res.get("text_word") or []

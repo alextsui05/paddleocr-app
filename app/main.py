@@ -15,9 +15,12 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import ocr
+from .logs import add_request_fields, request_fields, request_id_from, setup_logging
 from .security import RateLimiter, client_id, match_key, parse_keys, presented_key
 
+setup_logging()
 log = logging.getLogger(__name__)
+access_log = logging.getLogger("app.access")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -73,9 +76,9 @@ async def _cleanup_loop() -> None:
         try:
             removed = await asyncio.to_thread(sweep_uploads, UPLOADS, UPLOAD_TTL)
             if removed:
-                log.info("Removed %d expired upload(s)", removed)
+                log.info("upload_cleanup", extra={"fields": {"removed": removed}})
         except Exception:
-            log.exception("Upload cleanup failed")
+            log.exception("upload_cleanup_failed")
         await asyncio.sleep(interval)
 
 
@@ -87,11 +90,16 @@ async def lifespan(app: FastAPI):
             "or set OCR_AUTH_DISABLED=1 for local development."
         )
     if not API_KEYS:
-        log.warning("Auth is disabled (OCR_AUTH_DISABLED=1); every route is public")
+        log.warning("auth_disabled", extra={"fields": {"detail": "OCR_AUTH_DISABLED=1; every route is public"}})
     UPLOADS.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
     ocr.load()
+    loaded = time.perf_counter()
+    warm_up_ms = None
     if WARM_UP:
         ocr.warm_up()
+        warm_up_ms = round((time.perf_counter() - loaded) * 1000)
+    log.info("startup", extra={"fields": {"load_ms": round((loaded - started) * 1000), "warm_up_ms": warm_up_ms}})
     cleanup = asyncio.create_task(_cleanup_loop()) if UPLOAD_TTL > 0 else None
     yield
     if cleanup:
@@ -112,6 +120,7 @@ async def auth_and_rate_limit(request: Request, call_next):
     key = None
     if API_KEYS:
         key = match_key(presented_key(request), API_KEYS)
+        add_request_fields(client=client_id(key, request) if key else None)
         if key is None:
             return JSONResponse(
                 {"detail": "Missing or invalid API key"},
@@ -121,16 +130,55 @@ async def auth_and_rate_limit(request: Request, call_next):
             )
     elif not AUTH_DISABLED:
         return JSONResponse({"detail": "Server has no API keys configured"}, status_code=503)
+    else:
+        add_request_fields(client=client_id(None, request))
 
     if (request.method, path) in RATE_LIMITED:
         retry_after = limiter.hit(client_id(key, request))
         if retry_after:
+            add_request_fields(retry_after_s=math.ceil(retry_after))
             return JSONResponse(
                 {"detail": "Too many requests, try again shortly"},
                 status_code=429,
                 headers={"Retry-After": str(math.ceil(retry_after))},
             )
     return await call_next(request)
+
+
+# Registered after auth_and_rate_limit, so it wraps it and logs refused requests too.
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    request_id = request_id_from(request.headers.get("x-request-id"))
+    path = request.url.path
+    fields = {"request_id": request_id, "method": request.method, "path": path}
+    token = request_fields.set(fields)
+    started = time.perf_counter()
+
+    def finish(status: int) -> None:
+        fields["status"] = status
+        fields["duration_ms"] = round((time.perf_counter() - started) * 1000)
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        finish(500)
+        access_log.error("request", exc_info=True, extra={"fields": fields})
+        raise
+    finally:
+        request_fields.reset(token)
+
+    finish(response.status_code)
+    response.headers["X-Request-ID"] = request_id
+    if response.status_code >= 500:
+        level = logging.ERROR
+    elif response.status_code == 429:
+        level = logging.WARNING
+    elif path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+        level = logging.DEBUG  # health checks and static files are noise at INFO
+    else:
+        level = logging.INFO
+    access_log.log(level, "request", extra={"fields": fields})
+    return response
 
 
 @app.get("/healthz")
@@ -160,11 +208,16 @@ def run_ocr(file: UploadFile = File(...)):
     if max(img.size) > MAX_SIDE:
         img.thumbnail((MAX_SIDE, MAX_SIDE))
     img.save(path)  # store the normalized image so overlay coordinates match what is served
+    timings: dict = {}
+    lines = ocr.run(img, timings)
+    add_request_fields(
+        image_bytes=len(data), width=img.width, height=img.height, lines=len(lines), **timings
+    )
     return {
         "image_id": image_id,
         "width": img.width,
         "height": img.height,
-        "lines": ocr.run(img),
+        "lines": lines,
     }
 
 
