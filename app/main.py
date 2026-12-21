@@ -1,22 +1,35 @@
-import asyncio
-import contextlib
-import io
-import logging
-import math
-import os
 import time
-import uuid
-from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
-from PIL import Image, ImageOps, UnidentifiedImageError
+_IMPORTS_STARTED = time.perf_counter()  # imports below include Paddle, the slow part
 
-from . import ocr
-from .logs import add_request_fields, request_fields, request_id_from, setup_logging
-from .security import RateLimiter, client_id, match_key, parse_keys, presented_key
+import asyncio  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import logging  # noqa: E402
+import math  # noqa: E402
+import os  # noqa: E402
+import uuid  # noqa: E402
+from contextlib import asynccontextmanager  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from PIL import Image, ImageOps, UnidentifiedImageError  # noqa: E402
+
+from . import ocr  # noqa: E402
+from .logs import (  # noqa: E402
+    add_request_fields,
+    ms_since,
+    process_age_ms,
+    request_fields,
+    request_id_from,
+    request_started,
+    setup_logging,
+)
+from .security import RateLimiter, client_id, match_key, parse_keys, presented_key  # noqa: E402
+
+IMPORTS_MS = ms_since(_IMPORTS_STARTED)
 
 setup_logging()
 log = logging.getLogger(__name__)
@@ -92,6 +105,8 @@ async def lifespan(app: FastAPI):
     if not API_KEYS:
         log.warning("auth_disabled", extra={"fields": {"detail": "OCR_AUTH_DISABLED=1; every route is public"}})
     UPLOADS.mkdir(parents=True, exist_ok=True)
+    # Process start until now: Modal's runtime starting up plus importing the app (imports_ms).
+    process_ms = process_age_ms()
     started = time.perf_counter()
     ocr.load()
     loaded = time.perf_counter()
@@ -99,7 +114,17 @@ async def lifespan(app: FastAPI):
     if WARM_UP:
         ocr.warm_up()
         warm_up_ms = round((time.perf_counter() - loaded) * 1000)
-    log.info("startup", extra={"fields": {"load_ms": round((loaded - started) * 1000), "warm_up_ms": warm_up_ms}})
+    log.info(
+        "startup",
+        extra={
+            "fields": {
+                "process_ms": process_ms,
+                "imports_ms": IMPORTS_MS,
+                "load_ms": round((loaded - started) * 1000),
+                "warm_up_ms": warm_up_ms,
+            }
+        },
+    )
     cleanup = asyncio.create_task(_cleanup_loop()) if UPLOAD_TTL > 0 else None
     yield
     if cleanup:
@@ -153,6 +178,7 @@ async def log_requests(request: Request, call_next):
     fields = {"request_id": request_id, "method": request.method, "path": path}
     token = request_fields.set(fields)
     started = time.perf_counter()
+    started_token = request_started.set(started)
 
     def finish(status: int) -> None:
         fields["status"] = status
@@ -166,6 +192,7 @@ async def log_requests(request: Request, call_next):
         raise
     finally:
         request_fields.reset(token)
+        request_started.reset(started_token)
 
     finish(response.status_code)
     response.headers["X-Request-ID"] = request_id
@@ -191,11 +218,16 @@ def healthz():
 # Sync endpoint: FastAPI runs it in a threadpool, so inference doesn't block the event loop.
 @app.post("/api/ocr")
 def run_ocr(file: UploadFile = File(...)):
+    # The upload is received and parsed before this function runs.
+    add_request_fields(receive_ms=ms_since(request_started.get()))
+    stage = time.perf_counter()
     data = file.file.read(MAX_BYTES + 1)
+    add_request_fields(read_ms=ms_since(stage))
     if len(data) > MAX_BYTES:
         raise HTTPException(413, f"Image too large (max {MAX_BYTES // (1024 * 1024)} MB)")
     image_id = uuid.uuid4().hex
     path = UPLOADS / f"{image_id}.png"
+    stage = time.perf_counter()
     try:
         img = Image.open(io.BytesIO(data))  # lazy: reads the header only
         if img.width * img.height > MAX_PIXELS:
@@ -207,7 +239,10 @@ def run_ocr(file: UploadFile = File(...)):
         raise HTTPException(400, "Not a valid image")
     if max(img.size) > MAX_SIDE:
         img.thumbnail((MAX_SIDE, MAX_SIDE))
+    add_request_fields(decode_ms=ms_since(stage))
+    stage = time.perf_counter()
     img.save(path)  # store the normalized image so overlay coordinates match what is served
+    add_request_fields(save_ms=ms_since(stage))
     timings: dict = {}
     lines = ocr.run(img, timings)
     add_request_fields(

@@ -66,7 +66,11 @@ as-is. Each request gets one line with its `request_id` (also returned in the `X
 header; a caller's own `X-Request-ID` is reused if it's up to 64 safe characters), method, path,
 status, `duration_ms` and `client` (a hash of the API key, never the key). OCR requests add
 `image_bytes`, the normalized `width` and `height`, the number of `lines`, `lock_wait_ms` (time
-spent waiting for another OCR to finish) and `ocr_ms`. Startup logs `load_ms` and `warm_up_ms`.
+spent waiting for another OCR to finish) and `ocr_ms`, plus where the rest of the time went:
+`receive_ms` (from the request's headers until the upload is received and parsed, which includes
+the client's upload speed), `read_ms`, `decode_ms` and `save_ms`. Startup logs `process_ms` (since
+the Python process started, Linux only), `imports_ms` (importing the app and PaddleOCR), `load_ms`
+and `warm_up_ms`.
 Image contents and recognized text are never logged.
 
 ```json

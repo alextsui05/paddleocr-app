@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from app import main, ocr
-from app.logs import JsonFormatter, request_id_from
+from app.logs import JsonFormatter, process_age_ms, request_id_from
 from app.security import RateLimiter
 
 
@@ -41,7 +41,7 @@ def test_ocr_request_is_logged_with_image_and_timing_fields(client, logs):
     assert f["client"].startswith("key:")
     assert f["image_bytes"] == len(png_bytes())
     assert (f["width"], f["height"], f["lines"]) == (48, 24, 2)
-    for key in ("duration_ms", "lock_wait_ms", "ocr_ms"):
+    for key in ("duration_ms", "receive_ms", "read_ms", "decode_ms", "save_ms", "lock_wait_ms", "ocr_ms"):
         assert isinstance(f[key], int) and f[key] >= 0
 
 
@@ -108,3 +108,12 @@ def test_formatter_writes_one_json_object():
     assert json.loads(JsonFormatter().format(other)) | {"ts": ""} == {
         "ts": "", "level": "WARNING", "event": "hello world", "logger": "paddlex"
     }
+
+
+def test_process_age_is_measured_on_linux():
+    age = process_age_ms()
+    assert isinstance(age, int) and age >= 0
+
+
+def test_import_time_is_recorded():
+    assert isinstance(main.IMPORTS_MS, int) and main.IMPORTS_MS >= 0
