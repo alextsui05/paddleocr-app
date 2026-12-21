@@ -10,14 +10,34 @@ import modal
 HERE = Path(__file__).parent
 GPU = "T4"  # cheapest Modal GPU; "L4" or "A10" for faster inference
 
-image = modal.Image.from_dockerfile(
-    HERE / "Dockerfile",
-    context_dir=HERE,
-    build_args={
-        "PADDLE_WHEEL_URL": os.environ.get("PADDLE_WHEEL_URL", ""),
-        "PADDLE_WHEEL_SHA256": os.environ.get("PADDLE_WHEEL_SHA256", ""),
-    },
-).entrypoint([])  # the CUDA base image's entrypoint only prints a banner
+
+
+def preload_models():
+    """Download the OCR models into the image and run one inference on the GPU.
+
+    Runs as a build step with a GPU attached: paddlepaddle-gpu can't be imported without the
+    NVIDIA driver, which Modal provides only to containers with a GPU. It also catches a CUDA
+    mismatch at build time instead of on the first request.
+    """
+    from app import ocr  # /srv/app in the image (PYTHONPATH=/srv)
+
+    ocr.load()
+    ocr.warm_up()
+    print("OCR models downloaded and checked on the GPU")
+
+
+image = (
+    modal.Image.from_dockerfile(
+        HERE / "Dockerfile",
+        context_dir=HERE,
+        build_args={
+            "PADDLE_WHEEL_URL": os.environ.get("PADDLE_WHEEL_URL", ""),
+            "PADDLE_WHEEL_SHA256": os.environ.get("PADDLE_WHEEL_SHA256", ""),
+        },
+    )
+    .entrypoint([])  # the CUDA base image's entrypoint only prints a banner
+    .run_function(preload_models, gpu=GPU)
+)
 
 app = modal.App("paddleocr-app")
 
