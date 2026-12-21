@@ -33,7 +33,7 @@ app = modal.App("paddleocr-app")
     # One container: the in-memory rate limit stays exact, uploads live in one place,
     # and cost has a ceiling. Extra requests queue instead of starting more GPUs.
     max_containers=1,
-    scaledown_window=300,  # keep the GPU warm for 5 idle minutes; billed while it waits
+    scaledown_window=60,  # stop the GPU after 1 idle minute; billed while it waits
     timeout=600,
 )
 # Several requests per container, so health checks, images and the UI aren't stuck behind

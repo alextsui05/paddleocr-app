@@ -88,7 +88,7 @@ outside China; the build checks it against its SHA-256. See the top of the `Dock
    ```
    Modal prints the app's URL. `modal serve modal_app.py` runs a temporary copy that reloads on changes.
 
-`modal_app.py` runs one T4 container at a time (`max_containers=1`), keeps it for 5 idle minutes,
+`modal_app.py` runs one T4 container at a time (`max_containers=1`), stops it after 1 idle minute,
 and stores uploads in the `paddleocr-uploads` Volume. Modal's web requests time out after 150
 seconds (it then redirects to a result URL), and the first request after an idle period waits for
 the container to start and load the model.
