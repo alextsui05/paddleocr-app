@@ -10,12 +10,15 @@ import logging
 import os
 import re
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 
 # Fields that the request middleware writes into the request's log line. Code that runs
 # during the request (the OCR route, the auth check) adds to the same dict.
 request_fields: contextvars.ContextVar[dict | None] = contextvars.ContextVar("request_fields", default=None)
+# time.perf_counter() when the current request's headers arrived, for timing its stages.
+request_started: contextvars.ContextVar[float | None] = contextvars.ContextVar("request_started", default=None)
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -32,6 +35,28 @@ def add_request_fields(**fields) -> None:
     current = request_fields.get()
     if current is not None:
         current.update(fields)
+
+
+def ms_since(start: float | None) -> int | None:
+    """Milliseconds from a time.perf_counter() value until now."""
+    return None if start is None else round((time.perf_counter() - start) * 1000)
+
+
+def process_age_ms() -> int | None:
+    """Milliseconds since this process started, from /proc (Linux only; None elsewhere).
+
+    On Modal this covers the container's Python runtime starting up and importing the app.
+    """
+    try:
+        with open("/proc/uptime") as f:
+            uptime = float(f.read().split()[0])
+        with open("/proc/self/stat") as f:
+            # Field 22 (starttime) is in clock ticks since boot; the command name in field 2
+            # can contain spaces, so count from the closing parenthesis.
+            starttime = int(f.read().rsplit(")", 1)[1].split()[19])
+        return max(0, round((uptime - starttime / os.sysconf("SC_CLK_TCK")) * 1000))
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 class JsonFormatter(logging.Formatter):
