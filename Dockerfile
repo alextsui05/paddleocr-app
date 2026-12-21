@@ -62,9 +62,12 @@ COPY app ./app
 COPY scripts/preload_models.py ./scripts/preload_models.py
 ENV PYTHONPATH=/srv
 
-# Bake the models into the image (~/.paddlex) so containers don't download them on start.
-ARG PRELOAD_MODELS=1
-RUN if [ "$PRELOAD_MODELS" = "1" ]; then OCR_DEVICE=cpu python scripts/preload_models.py; fi
+# Optionally bake the models into the image (~/.paddlex) so containers don't download them on
+# start. The GPU build of paddle can't even be imported without the NVIDIA driver (libcuda.so.1),
+# so this only works when the build itself has a GPU; it's off by default. modal_app.py does this
+# step on a GPU builder instead. Without it, the models download on the first start.
+ARG PRELOAD_MODELS=0
+RUN if [ "$PRELOAD_MODELS" = "1" ]; then python scripts/preload_models.py; fi
 
 ENV OCR_UPLOAD_DIR=/data/uploads
 EXPOSE 8000

@@ -60,7 +60,10 @@ because Paddle predictors aren't thread-safe; for more throughput run more worke
 processes (each loads its own model, so check VRAM per worker).
 
 ## Docker
-The `Dockerfile` builds a CUDA 11.8 image with Python 3.12, the app and the OCR models baked in.
+The `Dockerfile` builds a CUDA 11.8 image with Python 3.12 and the app. The OCR models download on
+the first start unless you build with `--build-arg PRELOAD_MODELS=1`, which needs a GPU during the
+build, since the GPU build of paddle won't import without the NVIDIA driver. On Modal,
+`modal_app.py` preloads them on a GPU builder.
 `paddlepaddle-gpu` is downloaded from a URL you host, because Paddle's own index is slow from
 outside China; the build checks it against its SHA-256. See the top of the `Dockerfile` for the
 `docker build` and `docker run` commands. Uploads go to `/data/uploads` in the container.
