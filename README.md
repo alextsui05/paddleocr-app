@@ -54,10 +54,26 @@ All optional, set as environment variables:
 | `OCR_AUTH_DISABLED` | `0` | `1` serves every route without a key; local development only |
 | `OCR_RATE_LIMIT_PER_MINUTE` | `30` | OCR requests per key per minute; `0` turns the limit off |
 | `OCR_DEVICE` | Paddle's default | Inference device, e.g. `cpu` or `gpu:0` |
+| `OCR_LOG_LEVEL` | `INFO` | `DEBUG` also logs health checks and static files |
 
 `GET /healthz` returns 200 once the model is loaded. Inference is serialized with a lock
 because Paddle predictors aren't thread-safe; for more throughput run more worker
 processes (each loads its own model, so check VRAM per worker).
+
+## Logging
+Logs go to stdout as one JSON object per line, so Modal's log view and `docker logs` show them
+as-is. Each request gets one line with its `request_id` (also returned in the `X-Request-ID`
+header; a caller's own `X-Request-ID` is reused if it's up to 64 safe characters), method, path,
+status, `duration_ms` and `client` (a hash of the API key, never the key). OCR requests add
+`image_bytes`, the normalized `width` and `height`, the number of `lines`, `lock_wait_ms` (time
+spent waiting for another OCR to finish) and `ocr_ms`. Startup logs `load_ms` and `warm_up_ms`.
+Image contents and recognized text are never logged.
+
+```json
+{"ts":"2026-12-21T04:10:05.112Z","level":"INFO","event":"request","request_id":"9f2c41d0a1b2c3d4","method":"POST","path":"/api/ocr","client":"key:3fa1c2d4e5f60718","image_bytes":184233,"width":1600,"height":1200,"lines":23,"lock_wait_ms":0,"ocr_ms":688,"status":200,"duration_ms":742}
+```
+429s log at WARNING and 500s at ERROR with the traceback; health checks and static files only
+at DEBUG. Uvicorn's own access log is turned down so requests aren't logged twice.
 
 ## Docker
 The `Dockerfile` builds a CUDA 11.8 image with Python 3.12 and the app. The OCR models download on
