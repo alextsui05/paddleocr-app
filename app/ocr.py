@@ -1,4 +1,5 @@
 """PaddleOCR wrapper: load once, return plain JSON-friendly dicts."""
+import os
 import threading
 
 import numpy as np
@@ -15,12 +16,16 @@ _lock = threading.Lock()
 
 def load() -> None:
     global _ocr
+    # OCR_DEVICE (e.g. "cpu", "gpu:0") overrides Paddle's default of the first GPU if any.
+    # The Docker build uses "cpu" to download the models on a builder without a GPU.
+    device = os.environ.get("OCR_DEVICE")
     _ocr = PaddleOCR(
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
         enable_mkldnn=False,  # oneDNN + PIR is broken in paddle 3.4 CPU builds
         return_word_box=True,  # per-character (CJK) / per-word (Latin) boxes for overlay alignment
+        **({"device": device} if device else {}),
     )
 
 

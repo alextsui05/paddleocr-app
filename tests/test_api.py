@@ -96,3 +96,18 @@ def test_sweep_uploads_removes_only_expired_files(tmp_path):
     assert not old.exists()
     assert new.exists()
     assert other.exists()  # only .png files are managed
+
+
+def test_ocr_device_env_is_passed_to_paddle(monkeypatch):
+    from app import ocr
+
+    loaded = ocr._ocr
+    try:
+        monkeypatch.setenv("OCR_DEVICE", "cpu")
+        ocr.load()
+        assert ocr._ocr.kwargs["device"] == "cpu"
+        monkeypatch.delenv("OCR_DEVICE")
+        ocr.load()
+        assert "device" not in ocr._ocr.kwargs
+    finally:
+        ocr._ocr = loaded

@@ -53,10 +53,43 @@ All optional, set as environment variables:
 | `OCR_API_KEYS` | none (required) | Comma-separated API keys; see Auth and rate limiting |
 | `OCR_AUTH_DISABLED` | `0` | `1` serves every route without a key; local development only |
 | `OCR_RATE_LIMIT_PER_MINUTE` | `30` | OCR requests per key per minute; `0` turns the limit off |
+| `OCR_DEVICE` | Paddle's default | Inference device, e.g. `cpu` or `gpu:0` |
 
 `GET /healthz` returns 200 once the model is loaded. Inference is serialized with a lock
 because Paddle predictors aren't thread-safe; for more throughput run more worker
 processes (each loads its own model, so check VRAM per worker).
+
+## Docker
+The `Dockerfile` builds a CUDA 11.8 image with Python 3.12, the app and the OCR models baked in.
+`paddlepaddle-gpu` is downloaded from a URL you host, because Paddle's own index is slow from
+outside China; the build checks it against its SHA-256. See the top of the `Dockerfile` for the
+`docker build` and `docker run` commands. Uploads go to `/data/uploads` in the container.
+
+## Deploy on Modal
+1. **Host the wheel**, for example in an R2 bucket with public access (an r2.dev URL or a custom
+   domain). Wrangler uploads only up to 315 MB, so use rclone or another S3 client, which switch
+   to multipart for a file this size. Keep the wheel's original file name in the URL.
+   ```bash
+   rclone copyto downloads/paddlepaddle_gpu-3.3.1-cp312-cp312-linux_x86_64.whl \
+     r2:<bucket>/wheels/paddlepaddle_gpu-3.3.1-cp312-cp312-linux_x86_64.whl
+   sha256sum downloads/paddlepaddle_gpu-3.3.1-cp312-cp312-linux_x86_64.whl
+   ```
+   A stable public URL lets Modal reuse the cached layer; a presigned URL changes on every
+   deploy, which would download the wheel again each time.
+2. **Deploy** with the script, which sets the wheel URL and hash, creates the `paddleocr-app`
+   Modal Secret with a new random `OCR_API_KEYS` value the first time (and prints the key), then
+   runs `modal deploy`:
+   ```bash
+   pip install modal && modal setup   # once
+   scripts/deploy_modal.sh            # or: scripts/deploy_modal.sh serve
+   ```
+   Modal prints the app's URL. `serve` runs a temporary copy that reloads on changes. To use
+   another wheel, set `PADDLE_WHEEL_URL` and `PADDLE_WHEEL_SHA256` before running the script.
+
+`modal_app.py` runs one T4 container at a time (`max_containers=1`) and stops it after 1 idle
+minute. Uploads live on the container's own disk, so stored images go away when it stops. Modal's
+web requests time out after 150 seconds (it then redirects to a result URL), and the first request
+after an idle period waits for the container to start and load the model.
 
 ## Tests
 ```bash
