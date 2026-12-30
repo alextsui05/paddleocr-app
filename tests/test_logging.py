@@ -41,6 +41,7 @@ def test_ocr_request_is_logged_with_image_and_timing_fields(client, logs):
     assert f["client"].startswith("key:")
     assert f["image_bytes"] == len(png_bytes())
     assert (f["width"], f["height"], f["lines"]) == (48, 24, 2)
+    assert f["textline_orientation"] is False
     for key in ("duration_ms", "receive_ms", "read_ms", "decode_ms", "save_ms", "lock_wait_ms", "ocr_ms"):
         assert isinstance(f[key], int) and f[key] >= 0
 
@@ -80,7 +81,7 @@ def test_refused_requests_are_logged(anon, client, logs, monkeypatch):
 def test_server_error_is_logged_with_traceback(client, logs, monkeypatch):
     from fastapi.testclient import TestClient
 
-    def boom(img, timings=None):
+    def boom(img, timings=None, textline_orientation=None):
         raise RuntimeError("paddle exploded")
 
     monkeypatch.setattr(ocr, "run", boom)

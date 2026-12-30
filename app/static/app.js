@@ -9,6 +9,7 @@ $("file").addEventListener("change", async (e) => {
   $("status").textContent = "Running OCR…";
   const fd = new FormData();
   fd.append("file", f);
+  fd.append("textline_orientation", $("flip").checked ? "true" : "false");
   try {
     const r = await fetch("/api/ocr", { method: "POST", body: fd });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);

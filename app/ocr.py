@@ -14,6 +14,10 @@ _ocr: PaddleOCR | None = None
 # check VRAM per worker) instead of sharing one model across threads.
 _lock = threading.Lock()
 
+# Default for requests that don't say: run the text line orientation classifier or not.
+# It flips individual text lines that are upside down (0 or 180 degrees only).
+TEXTLINE_ORIENTATION = os.environ.get("OCR_TEXTLINE_ORIENTATION", "0") in ("1", "true", "True")
+
 
 def load() -> None:
     global _ocr
@@ -23,7 +27,9 @@ def load() -> None:
     _ocr = PaddleOCR(
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
-        use_textline_orientation=False,
+        # Load the text line orientation model even when it's off by default, so each request can
+        # turn it on. Whether it runs is decided per call in run().
+        use_textline_orientation=True,
         enable_mkldnn=False,  # oneDNN + PIR is broken in paddle 3.4 CPU builds
         return_word_box=True,  # per-character (CJK) / per-word (Latin) boxes for overlay alignment
         **({"device": device} if device else {}),
@@ -34,23 +40,31 @@ def warm_up() -> None:
     """Run one small inference so the first real request doesn't pay for GPU setup."""
     img = Image.new("RGB", (320, 64), "white")
     ImageDraw.Draw(img).text((10, 20), "warm up 123", fill="black")
-    run(img)
+    run(img, textline_orientation=True)  # warms the orientation model as well
 
 
 def is_loaded() -> bool:
     return _ocr is not None
 
 
-def run(img: Image.Image, timings: dict | None = None) -> list[dict]:
-    """OCR one image. If `timings` is given, it gets lock_wait_ms and ocr_ms."""
+def run(
+    img: Image.Image, timings: dict | None = None, textline_orientation: bool | None = None
+) -> list[dict]:
+    """OCR one image. If `timings` is given, it gets lock_wait_ms and ocr_ms.
+
+    `textline_orientation` turns the upside-down line classifier on or off for this call;
+    None uses OCR_TEXTLINE_ORIENTATION.
+    """
     assert _ocr is not None, "model not loaded"
+    if textline_orientation is None:
+        textline_orientation = TEXTLINE_ORIENTATION
     # PaddleOCR expects BGR ndarray
     arr = np.asarray(img.convert("RGB"))[:, :, ::-1]
     waited = time.perf_counter()
     with _lock:
         started = time.perf_counter()
         # Materialize inside the lock in case predict() yields results lazily.
-        results = list(_ocr.predict(arr))
+        results = list(_ocr.predict(arr, use_textline_orientation=textline_orientation))
         finished = time.perf_counter()
     if timings is not None:
         timings["lock_wait_ms"] = round((started - waited) * 1000)

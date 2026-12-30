@@ -12,7 +12,7 @@ import uuid  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image, ImageOps, UnidentifiedImageError  # noqa: E402
@@ -217,7 +217,11 @@ def healthz():
 
 # Sync endpoint: FastAPI runs it in a threadpool, so inference doesn't block the event loop.
 @app.post("/api/ocr")
-def run_ocr(file: UploadFile = File(...)):
+def run_ocr(
+    file: UploadFile = File(...),
+    # Optional form field: true/false, 1/0, on/off. Leave it out for OCR_TEXTLINE_ORIENTATION.
+    textline_orientation: bool | None = Form(None),
+):
     # The upload is received and parsed before this function runs.
     add_request_fields(receive_ms=ms_since(request_started.get()))
     stage = time.perf_counter()
@@ -244,8 +248,11 @@ def run_ocr(file: UploadFile = File(...)):
     img.save(path)  # store the normalized image so overlay coordinates match what is served
     add_request_fields(save_ms=ms_since(stage))
     timings: dict = {}
-    lines = ocr.run(img, timings)
+    if textline_orientation is None:
+        textline_orientation = ocr.TEXTLINE_ORIENTATION
+    lines = ocr.run(img, timings, textline_orientation=textline_orientation)
     add_request_fields(
+        textline_orientation=textline_orientation,
         image_bytes=len(data), width=img.width, height=img.height, lines=len(lines), **timings
     )
     return {
