@@ -111,3 +111,64 @@ def test_ocr_device_env_is_passed_to_paddle(monkeypatch):
         assert "device" not in ocr._ocr.kwargs
     finally:
         ocr._ocr = loaded
+
+
+def _last_predict_kwargs() -> dict:
+    from app import ocr
+
+    return ocr._ocr.predict_kwargs[-1]
+
+
+def test_textline_orientation_model_is_loaded(client):
+    # Loaded even though it's off by default, so a request can turn it on.
+    from app import ocr
+
+    assert ocr._ocr.kwargs["use_textline_orientation"] is True
+
+
+def test_textline_orientation_defaults_off(client):
+    assert upload(client, png_bytes()).status_code == 200
+    assert _last_predict_kwargs() == {"use_textline_orientation": False}
+
+
+def test_textline_orientation_can_be_turned_on_per_request(client):
+    for value in ("true", "1", "on"):
+        r = client.post(
+            "/api/ocr",
+            files={"file": ("test.png", png_bytes(), "image/png")},
+            data={"textline_orientation": value},
+        )
+        assert r.status_code == 200
+        assert _last_predict_kwargs() == {"use_textline_orientation": True}
+
+
+def test_textline_orientation_env_default_and_request_override(client, monkeypatch):
+    from app import ocr
+
+    monkeypatch.setattr(ocr, "TEXTLINE_ORIENTATION", True)
+    assert upload(client, png_bytes()).status_code == 200
+    assert _last_predict_kwargs() == {"use_textline_orientation": True}
+
+    r = client.post(
+        "/api/ocr",
+        files={"file": ("test.png", png_bytes(), "image/png")},
+        data={"textline_orientation": "false"},
+    )
+    assert r.status_code == 200
+    assert _last_predict_kwargs() == {"use_textline_orientation": False}
+
+
+def test_textline_orientation_bad_value_is_422(client):
+    r = client.post(
+        "/api/ocr",
+        files={"file": ("test.png", png_bytes(), "image/png")},
+        data={"textline_orientation": "maybe"},
+    )
+    assert r.status_code == 422
+
+
+def test_warm_up_runs_the_orientation_model(client):
+    from app import ocr
+
+    ocr.warm_up()
+    assert _last_predict_kwargs() == {"use_textline_orientation": True}

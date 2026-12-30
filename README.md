@@ -39,6 +39,22 @@ same number). Over the limit it returns 429 with `Retry-After`. The count is kep
 process, so with N workers the real limit is N times higher; a limit at the reverse proxy is still worth
 adding. Auth and the limit are checked before the upload is read, so refused requests cost little.
 
+## Upside-down text lines
+`POST /api/ocr` takes an optional form field `textline_orientation` (`true`/`false`, `1`/`0`,
+`on`/`off`). When on, PaddleOCR's text line orientation classifier (`PP-LCNet_x1_0_textline_ori`)
+checks each detected line and flips it if it is upside down before reading it. It only decides
+between 0 and 180 degrees. Leave the field out to use `OCR_TEXTLINE_ORIENTATION` (off by default).
+The review UI sends it from the "Fix upside-down lines" checkbox.
+
+```bash
+curl -H "Authorization: Bearer $KEY" -F file=@page.png -F textline_orientation=true http://localhost:8000/api/ocr
+```
+
+The classifier model is always loaded, so any request can turn it on; it adds a small model to
+the download and to startup. Vertical text (columns read top to bottom) doesn't need this option:
+PaddleOCR already turns any detected line that is at least 1.5 times taller than wide a quarter
+turn before recognition, and the default PP-OCRv6 recognition model reads it from there.
+
 ## Configuration
 All optional, set as environment variables:
 
@@ -53,6 +69,7 @@ All optional, set as environment variables:
 | `OCR_API_KEYS` | none (required) | Comma-separated API keys; see Auth and rate limiting |
 | `OCR_AUTH_DISABLED` | `0` | `1` serves every route without a key; local development only |
 | `OCR_RATE_LIMIT_PER_MINUTE` | `30` | OCR requests per key per minute; `0` turns the limit off |
+| `OCR_TEXTLINE_ORIENTATION` | `0` | `1` flips upside-down text lines by default; a request's `textline_orientation` field overrides it |
 | `OCR_DEVICE` | Paddle's default | Inference device, e.g. `cpu` or `gpu:0` |
 | `OCR_LOG_LEVEL` | `INFO` | `DEBUG` also logs health checks and static files |
 

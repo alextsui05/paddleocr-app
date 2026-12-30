@@ -27,9 +27,11 @@ class FakePaddleOCR:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.calls = 0
+        self.predict_kwargs: list[dict] = []
 
-    def predict(self, arr):
+    def predict(self, arr, **kwargs):
         self.calls += 1
+        self.predict_kwargs.append(kwargs)
         return [
             {
                 "rec_texts": ["你好", "  ", "hello world"],
